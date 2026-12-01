@@ -1,0 +1,103 @@
+% Abstract solver procedure of `falsify(prob, alg; kwargs...)` (src/falsifiers.jl).
+% Build: pdflatex solver_loop.tex && pdftocairo -svg solver_loop.pdf solver_loop.svg
+\documentclass[tikz, border=6pt]{standalone}
+\usepackage{amsmath, amssymb}
+\usetikzlibrary{positioning, fit, backgrounds, arrows.meta, calc, shapes.geometric}
+
+\definecolor{belief}{HTML}{2E6DB4}
+\definecolor{ration}{HTML}{C77C02}
+\definecolor{soln}{HTML}{2F8F46}
+\definecolor{diag}{HTML}{7A7A7A}
+\definecolor{world}{HTML}{B03A48}
+
+\begin{document}
+\begin{tikzpicture}[
+    font=\sffamily\small,
+    >={Stealth[length=2.4mm]},
+    state/.style={draw=#1, very thick, fill=#1!8, rounded corners=3pt, align=left,
+                  inner sep=6pt, text width=4.3cm},
+    proc/.style={draw=black!70, thick, fill=white, rounded corners=8pt, align=center,
+                 inner sep=6pt, minimum height=1.3cm, text width=3.9cm},
+    title/.style={font=\sffamily\bfseries, text=#1, anchor=south west, inner sep=2pt},
+    flow/.style={->, thick, draw=#1},
+    write/.style={->, thick, dashed, draw=diag},
+    lbl/.style={font=\sffamily\scriptsize, fill=white, inner sep=1.5pt, align=center},
+  ]
+
+  % ---------------- processes (one iteration of the solve loop) ----------------
+  \node[proc] (prop) at (0,0)
+    {\textbf{1. Propose}\\[1pt]\texttt{\_falsify(prob, alg, b)}\\[1pt]
+     \scriptsize fit surrogate, search $\psi$};
+  \node[proc, draw=world, fill=world!6] (sut) at (6.2,0)
+    {\textbf{2. Experiment}\\[1pt]\texttt{experiment(prob, $x_0$, $\psi$)}\\[1pt]
+     \scriptsize roll out SuT, evaluate $\rho(\varphi)$};
+  \node[proc] (upd) at (6.2,4.0)
+    {\textbf{3. Belief update}\\[1pt]\texttt{update!(b, o, r)}};
+  \node[proc] (rec) at (12.4,0)
+    {\textbf{4. Record}\\[1pt]\texttt{update!(sol, e, d)}\\\texttt{log!(sol, r; diag)}};
+
+  % ---------------- states ----------------
+  \node[state=belief] (b) at (0,4.0)
+    {\textbf{Belief state} $b$\\[2pt]
+     \scriptsize surrogate $\hat{\mathcal{M}}_\theta$ or posterior $p(\theta\mid\mathcal{D})$\\
+     \scriptsize data $\mathcal{D}$: SuT experiments so far\\
+     \scriptsize nominal $\psi$'s, normalization stats\\[2pt]
+     \scriptsize\itshape internal to the solver, not returned};
+  \node[state=ration] (r) at (3.1,-3.3)
+    {\textbf{Rationale state} $r_k$\\[2pt]
+     \scriptsize why $d_k$ was proposed, e.g.\\
+     \scriptsize surrogate-optimal $\psi^\star$, predicted $\hat\rho$,\\
+     \scriptsize $\hat\rho_{\alpha}$-quantile, $P(\hat\rho<0)$};
+  \node[state=soln, text width=4.6cm] (sol) at (12.4,4.0)
+    {\textbf{Solution state} \texttt{sol}\\[2pt]
+     \scriptsize \texttt{sol.u}: SuT trace, $(x_0, \psi, \rho)_{1:k}$\\
+     \scriptsize \texttt{sol.s}: rationale trace $r_{1:k}$\\
+     \scriptsize \texttt{sol.d}: diagnostics trace $\delta_{1:k}$\\
+     \scriptsize \texttt{sol.stats}: wall-clock durations\\[2pt]
+     \scriptsize\itshape returned by \texttt{falsify}};
+
+  % ---------------- main flow ----------------
+  \draw[flow=belief] (b) -- node[lbl, left] {$b$} (prop);
+  \draw[flow=world] (prop) -- node[lbl, above] {$d_k = (x_0, \psi)$} (sut);
+  \draw[flow=ration] (prop.south) |- node[lbl, pos=0.25, left] {$r_k$} (r.west);
+  \draw[flow=world] (sut) -- node[lbl, above, pos=0.72] {$e_k = (u, y, \rho)$} (rec);
+  \draw[flow=world] (sut) -- node[lbl, right] {$o_k = e_k$} (upd);
+  \draw[flow=ration] (r.east) -| ($(sut.south east)+(0.5,0)$) |- ($(upd.south east)+(0,0.25)$);
+  \draw[flow=ration] (r.east) -| node[lbl, pos=0.75, right] {$r_k$} (rec.south);
+  \node[lbl, text=ration] at ($(sut.south east)+(0.5,-1.0)$) {$r_k$};
+  \draw[flow=belief] (upd) -- node[lbl, above] {$b \leftarrow b \cup (o_k, r_k)$} (b);
+  \draw[flow=soln] (rec) -- node[lbl, right] {append} (sol);
+
+  % ---------------- termination ----------------
+  \node[draw=soln, thick, diamond, aspect=2.6, inner sep=1pt, align=center, font=\sffamily\scriptsize]
+    (term) at (12.4,7.0) {$\rho_k < 0$ \ or \ $k = $ budget?};
+  \draw[flow=soln] (sol) -- (term);
+  \draw[flow=soln] (term.east) -- node[lbl, above] {yes} ++(1.4,0) node[right, font=\sffamily\small] {\textbf{return} \texttt{sol}};
+  \draw[flow=black!60] (term.west) -- node[lbl, above, pos=0.5] {no: $k \leftarrow k+1$} (0,7.0) -- (b.north);
+
+  % ---------------- diagnostics lane (write-only) ----------------
+  \node[draw=diag, very thick, dashed, fill=diag!6, rounded corners=3pt, minimum height=1.25cm,
+        minimum width=17.6cm, anchor=west, align=left, inner sep=6pt] (d) at (-2.3,-6.4) {};
+  \node[anchor=west, align=left, text=diag!50!black] at (d.west)
+    {\textbf{Diagnostics state} $\delta_k$ \ \scriptsize(\texttt{init\_diagnostics(alg)} per iteration; \texttt{diagnostics=true})\\[1pt]
+     \scriptsize write-only during solving: never read back by the solver, so it cannot influence any decision\\
+     \scriptsize fit loss, heuristic candidates, OCP path, surrogate params, per-phase timings (\texttt{:fit}, \texttt{:heuristic}, \texttt{:ocp}, \texttt{:sut})};
+
+  \draw[write] ($(prop.south)+(-1.0,0)$) coordinate (w1) -- node[lbl, pos=0.55] {\texttt{record\_*!}\\\texttt{timed!}} (w1 |- d.north);
+  \draw[write] ($(sut.south)+(-0.4,0)$) coordinate (w2) -- node[lbl, pos=0.75] {\texttt{timed!(:sut)}} (w2 |- d.north);
+  \draw[write, <-] ($(rec.south)+(0.8,0)$) coordinate (w3) -- node[lbl, pos=0.75] {$\delta_k$} (w3 |- d.north);
+
+  % ---------------- legend ----------------
+  \begin{scope}[shift={(-2.3,-8.0)}, font=\sffamily\scriptsize]
+    \draw[flow=black!70] (0,0) -- (0.8,0) node[right] {data flow};
+    \draw[write] (2.6,0) -- (3.4,0) node[right] {write-only (diagnostics)};
+    \node[draw=world, thick, fill=world!6, rounded corners=2pt, minimum width=0.5cm] at (7.4,0) {};
+    \node[right] at (7.7,0) {world (SuT)};
+  \end{scope}
+
+  % opaque background, so the SVG stays readable in GitHub's dark mode
+  \begin{scope}[on background layer]
+    \fill[white] ($(current bounding box.south west)+(-6pt,-6pt)$) rectangle ($(current bounding box.north east)+(6pt,6pt)$);
+  \end{scope}
+\end{tikzpicture}
+\end{document}

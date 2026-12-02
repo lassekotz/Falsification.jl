@@ -26,6 +26,9 @@ include("trace.jl")
 export FalsificationSolution
 export DecisionVariables, experiment
 export is_falsified, robs, best_rho, final_rho, iters_to_falsify
+public robustness
+public AbstractDiagnostics, NoDiagnostics, loss_history, record_timing!, record_candidates!
+public record_ocp_step!, record_ocp_final!, record_numerics!, record_θ!, record_modes!
 
 #include("bayesian.jl")
 #export BayesianSurrogateBasedFalsifier, QuantileSearch, AdaptiveScale

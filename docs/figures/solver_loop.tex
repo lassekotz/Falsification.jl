@@ -1,4 +1,5 @@
-% Abstract solver procedure of `falsify(prob, alg; kwargs...)` (src/falsifiers.jl).
+% Abstract solver procedure of `falsify(prob, alg; budget, rng, verbose, diagnostics, normalize)`
+% (src/falsifiers.jl), with the falsifier interface hooks it calls.
 % Build: pdflatex solver_loop.tex && pdftocairo -svg solver_loop.pdf solver_loop.svg
 \documentclass[tikz, border=6pt]{standalone}
 \usepackage{amsmath, amssymb}
@@ -10,6 +11,8 @@
 \definecolor{diag}{HTML}{7A7A7A}
 \definecolor{world}{HTML}{B03A48}
 
+\newcommand{\code}[1]{{\scriptsize\ttfamily #1}}
+
 \begin{document}
 \begin{tikzpicture}[
     font=\sffamily\small,
@@ -18,70 +21,93 @@
                   inner sep=6pt, text width=4.3cm},
     proc/.style={draw=black!70, thick, fill=white, rounded corners=8pt, align=center,
                  inner sep=6pt, minimum height=1.3cm, text width=3.9cm},
+    plannedbox/.style={draw=black!55, thick, dotted, rounded corners=8pt, align=center,
+                 inner sep=6pt, minimum height=1.3cm, text width=4.3cm},
     title/.style={font=\sffamily\bfseries, text=#1, anchor=south west, inner sep=2pt},
     flow/.style={->, thick, draw=#1},
     write/.style={->, thick, dashed, draw=diag},
+    planned/.style={->, thick, dotted, draw=black!55},
     lbl/.style={font=\sffamily\scriptsize, fill=white, inner sep=1.5pt, align=center},
   ]
 
+  % ---------------- initialization (once, before the loop) ----------------
+  \node[proc] (init) at (0,9.4)
+    {\textbf{0. Initialize}\ \scriptsize(optional)\\[1pt]
+     \code{init\_state(prob, alg,}\\\code{rng, opts)}\\[1pt]
+     \scriptsize \texttt{opts}: budget, verbose,\\\scriptsize diagnostics, normalize};
+
   % ---------------- processes (one iteration of the solve loop) ----------------
   \node[proc] (prop) at (0,0)
-    {\textbf{1. Propose}\\[1pt]\texttt{\_falsify(prob, alg, b)}\\[1pt]
-     \scriptsize fit surrogate, search $\psi$};
+    {\textbf{1. Propose}\ \scriptsize(required)\\[1pt]
+     \code{propose(prob, alg,}\\\code{state, rng, diag)}\\[1pt]
+     \scriptsize e.g.\ fit surrogate, search $\psi$};
   \node[proc, draw=world, fill=world!6] (sut) at (6.2,0)
-    {\textbf{2. Experiment}\\[1pt]\texttt{experiment(prob, $x_0$, $\psi$)}\\[1pt]
-     \scriptsize roll out SuT, evaluate $\rho(\varphi)$};
+    {\textbf{2. Experiment}\\[1pt]
+     \code{experiment(prob, $x_0$,}\\\code{generate(prob.signal, $\psi$))}\\[1pt]
+     \scriptsize \texttt{simulate} SuT, \texttt{robustness}$(\varphi)$};
   \node[proc] (upd) at (6.2,4.0)
-    {\textbf{3. Belief update}\\[1pt]\texttt{update!(b, o, r)}};
+    {\textbf{3. State update}\ \scriptsize(optional)\\[1pt]
+     \code{update!(state, prob, alg,}\\\code{d, e, diag)}};
   \node[proc] (rec) at (12.4,0)
-    {\textbf{4. Record}\\[1pt]\texttt{update!(sol, e, d)}\\\texttt{log!(sol, r; diag)}};
+    {\textbf{4. Record}\\[1pt]
+     \code{log!(sol, d, e, r,}\\\code{diag, $\Delta t$)}\\[1pt]
+     \scriptsize\itshape planned: + \texttt{snapshot(alg, state)}};
 
   % ---------------- states ----------------
   \node[state=belief] (b) at (0,4.0)
-    {\textbf{Belief state} $b$\\[2pt]
+    {\textbf{Falsifier state} \texttt{state}\\[2pt]
+     \scriptsize defined by the falsifier, e.g.\\
      \scriptsize surrogate $\hat{\mathcal{M}}_\theta$ or posterior $p(\theta\mid\mathcal{D})$\\
      \scriptsize data $\mathcal{D}$: SuT experiments so far\\
-     \scriptsize nominal $\psi$'s, normalization stats\\[2pt]
-     \scriptsize\itshape internal to the solver, not returned};
+     \scriptsize nominal $\psi$'s, normalization stats\\
+     \scriptsize \texttt{opts}: \texttt{falsify}'s shared options\\[2pt]
+     \scriptsize\itshape internal to the falsifier, not returned};
   \node[state=ration] (r) at (3.1,-3.3)
-    {\textbf{Rationale state} $r_k$\\[2pt]
+    {\textbf{Rationale} $r_k$\\[2pt]
      \scriptsize why $d_k$ was proposed, e.g.\\
      \scriptsize surrogate-optimal $\psi^\star$, predicted $\hat\rho$,\\
      \scriptsize $\hat\rho_{\alpha}$-quantile, $P(\hat\rho<0)$};
   \node[state=soln, text width=4.6cm] (sol) at (12.4,4.0)
-    {\textbf{Solution state} \texttt{sol}\\[2pt]
+    {\textbf{Solution} \texttt{sol}\\[2pt]
      \scriptsize \texttt{sol.u}: SuT trace, $(x_0, \psi, \rho)_{1:k}$\\
      \scriptsize \texttt{sol.s}: rationale trace $r_{1:k}$\\
      \scriptsize \texttt{sol.d}: diagnostics trace $\delta_{1:k}$\\
-     \scriptsize \texttt{sol.stats}: wall-clock durations\\[2pt]
+     \scriptsize \texttt{sol.stats}: wall-clock durations\\
+     \scriptsize\itshape planned: snapshots of the falsifier's model\\[2pt]
      \scriptsize\itshape returned by \texttt{falsify}};
 
   % ---------------- main flow ----------------
-  \draw[flow=belief] (b) -- node[lbl, left] {$b$} (prop);
+  \draw[flow=belief] (b) -- node[lbl, left] {\texttt{state}} (prop);
   \draw[flow=world] (prop) -- node[lbl, above] {$d_k = (x_0, \psi)$} (sut);
   \draw[flow=ration] (prop.south) |- node[lbl, pos=0.25, left] {$r_k$} (r.west);
   \draw[flow=world] (sut) -- node[lbl, above, pos=0.72] {$e_k = (u, y, \rho)$} (rec);
-  \draw[flow=world] (sut) -- node[lbl, right] {$o_k = e_k$} (upd);
-  \draw[flow=ration] (r.east) -| ($(sut.south east)+(0.5,0)$) |- ($(upd.south east)+(0,0.25)$);
+  \draw[flow=world] (sut) -- node[lbl, right] {$d_k,\ e_k$} (upd);
   \draw[flow=ration] (r.east) -| node[lbl, pos=0.75, right] {$r_k$} (rec.south);
-  \node[lbl, text=ration] at ($(sut.south east)+(0.5,-1.0)$) {$r_k$};
-  \draw[flow=belief] (upd) -- node[lbl, above] {$b \leftarrow b \cup (o_k, r_k)$} (b);
+  \draw[flow=belief] (upd) -- node[lbl, above] {in place} (b);
   \draw[flow=soln] (rec) -- node[lbl, right] {append} (sol);
 
   % ---------------- termination ----------------
   \node[draw=soln, thick, diamond, aspect=2.6, inner sep=1pt, align=center, font=\sffamily\scriptsize]
     (term) at (12.4,7.0) {$\rho_k < 0$ \ or \ $k = $ budget?};
   \draw[flow=soln] (sol) -- (term);
-  \draw[flow=soln] (term.east) -- node[lbl, above] {yes} ++(1.4,0) node[right, font=\sffamily\small] {\textbf{return} \texttt{sol}};
+  \draw[flow=soln] (term.east) -- node[lbl, above] {yes} ++(1.4,0) node[right, font=\sffamily\small] (ret) {\textbf{return} \texttt{sol}};
   \draw[flow=black!60] (term.west) -- node[lbl, above, pos=0.5] {no: $k \leftarrow k+1$} (0,7.0) -- (b.north);
+  \draw[thick, draw=black!60] (init) -- (0,7.0);
+
+  % ---------------- post-run analysis (planned) ----------------
+  \node[plannedbox] (post) at ($(ret)+(0,2.4)$)
+    {\textbf{Post-run analysis}\ \scriptsize(planned)\\[1pt]
+     \code{predict(alg, snap, prob, d)}\\[1pt]
+     \scriptsize the model's prediction of $d$ vs.\ the SuT's $\rho$};
+  \draw[planned] (ret) -- (post);
 
   % ---------------- diagnostics lane (write-only) ----------------
   \node[draw=diag, very thick, dashed, fill=diag!6, rounded corners=3pt, minimum height=1.25cm,
         minimum width=17.6cm, anchor=west, align=left, inner sep=6pt] (d) at (-2.3,-6.4) {};
   \node[anchor=west, align=left, text=diag!50!black] at (d.west)
-    {\textbf{Diagnostics state} $\delta_k$ \ \scriptsize(\texttt{init\_diagnostics(alg)} per iteration; \texttt{diagnostics=true})\\[1pt]
-     \scriptsize write-only during solving: never read back by the solver, so it cannot influence any decision\\
-     \scriptsize fit loss, heuristic candidates, OCP path, surrogate params, per-phase timings (\texttt{:fit}, \texttt{:heuristic}, \texttt{:ocp}, \texttt{:sut})};
+    {\textbf{Diagnostics} $\delta_k$ \ \scriptsize(\texttt{init\_diagnostics(alg, level)} per iteration, optional; \texttt{diagnostics=true}, \texttt{:light} or \texttt{:full}, else \texttt{NoDiagnostics()})\\[1pt]
+     \scriptsize write-only during solving: never read back by the falsifier, so it cannot influence any decision\\
+     \scriptsize e.g.\ fit loss, heuristic candidates, OCP path, surrogate params, per-phase timings (\texttt{:fit}, \texttt{:heuristic}, \texttt{:ocp}, \texttt{:sut})};
 
   \draw[write] ($(prop.south)+(-1.0,0)$) coordinate (w1) -- node[lbl, pos=0.55] {\texttt{record\_*!}\\\texttt{timed!}} (w1 |- d.north);
   \draw[write] ($(sut.south)+(-0.4,0)$) coordinate (w2) -- node[lbl, pos=0.75] {\texttt{timed!(:sut)}} (w2 |- d.north);
@@ -93,6 +119,8 @@
     \draw[write] (2.6,0) -- (3.4,0) node[right] {write-only (diagnostics)};
     \node[draw=world, thick, fill=world!6, rounded corners=2pt, minimum width=0.5cm] at (7.4,0) {};
     \node[right] at (7.7,0) {world (SuT)};
+    \draw[planned] (10.0,0) -- (10.8,0) node[right] {planned, not called yet};
+    \node[right] at (14.2,0) {(required)/(optional): falsifier hook};
   \end{scope}
 
   % opaque background, so the SVG stays readable in GitHub's dark mode

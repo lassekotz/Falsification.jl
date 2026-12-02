@@ -40,6 +40,7 @@ mutable struct FalsificationSolution
     s # Rationale trace
     d # Diagnostics trace (one AbstractDiagnostics per iteration, see init_diagnostics)
     stats # FalsificationStats: run statistics
+    snapshot # the falsifier's model at the end of the run, see snapshot; nothing if it has none
 end
 
 """
@@ -62,7 +63,7 @@ function Base.show(io::IO, sol::FalsificationSolution)
 end
 
 
-init_fals_sol(prob, fals) = FalsificationSolution(prob, fals, ExperimentRecord[], [], [], FalsificationStats(Float64[]))
+init_fals_sol(prob, fals) = FalsificationSolution(prob, fals, ExperimentRecord[], [], [], FalsificationStats(Float64[]), nothing)
 
 
 struct DecisionVariables{X, P}
@@ -100,14 +101,16 @@ function experiment(prob, x0, sig; kwargs...)
     s = simulate(prob.sys, x0, sig; verbose=false)
     
     interpolate!(s)
-    _τ = trace(s; tsteps=s.t_x)
-    
-    τ = SignalTemporalLogic.Trace(_τ, s.t_x)
-
-    _rob = ρ(τ, prob.ϕ)
-    
-    return Experiment(sig, s, _rob)
+    return Experiment(sig, s, robustness(prob, trace(s; tsteps=s.t_x), s.t_x))
 end
+
+"""
+    robustness(prob, X, t)
+
+Robustness of `prob.ϕ` on the trace `X` (rows: the SuT's states, then its inputs; one column per
+time in `t`). Also how falsifiers evaluate the specification on a model's predicted trace.
+"""
+robustness(prob, X, t) = ρ(SignalTemporalLogic.Trace(X, collect(t)), prob.ϕ)
 
 """
 Per-iteration internals of a falsifier's proposal step..

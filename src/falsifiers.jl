@@ -10,11 +10,13 @@ propose(prob, alg::AbstractFalsifier, state, rng, diag) =
     error("$(nameof(typeof(alg))) must implement Falsification.propose(prob, alg, state, rng, diag)")
 
 """
-    init_state(prob, alg, rng)
+    init_state(prob, alg, rng, opts)
 
-The state of `alg` before its first proposal, passed to `propose` and `update!`. Default `nothing`.
+The state of `alg` before its first proposal, passed to `propose` and `update!`. `opts` holds
+`falsify`'s shared options (`budget`, `verbose`, `diagnostics`, `normalize`); keep what `alg`
+needs in the state. Default `nothing`.
 """
-init_state(prob, alg::AbstractFalsifier, rng) = nothing
+init_state(prob, alg::AbstractFalsifier, rng, opts) = nothing
 
 """
     update!(state, prob, alg, d, e, diag)
@@ -26,8 +28,8 @@ update!(state, prob, alg::AbstractFalsifier, d, e, diag) = nothing
 """
     snapshot(alg, state)
 
-A plain-data copy of the internal model `alg` proposes with (e.g. fitted parameters). Default
-`nothing`: no model.
+A plain-data copy of the internal model `alg` proposes with (e.g. fitted parameters).
+`falsify` stores it in `sol.snapshot` at the end of the run. Default `nothing`: no model.
 """
 snapshot(alg::AbstractFalsifier, state) = nothing
 
@@ -62,15 +64,20 @@ propose(prob::FalsificationProblem, alg::DirectFalsifier, state, rng, diag) =
 
 
 """
-    falsify(prob, alg; budget=100, rng=Random.default_rng(), verbose=true, diagnostics=false)
+    falsify(prob, alg; budget=100, rng=Random.default_rng(), verbose=true, diagnostics=false, normalize=nothing)
 
 Runs falsifier `alg` on `prob` until an experiment violates the specification (ρ < 0) or `budget`
 is exhausted. Returns a [`FalsificationSolution`].
+
+Options shared across falsifiers (solver-specific settings go in the falsifier's constructor):
+- `diagnostics`: `false`, `true` (≡ `:full`), `:light` or `:full`, see `init_diagnostics`
+- `normalize`: `nothing`, `:zscore` or `:minmax`; how falsifiers that learn from trajectory data
+  normalize it (ignored by the others)
 """
-function falsify(prob::FalsificationProblem, alg::AbstractFalsifier; budget=100, rng=Random.default_rng(), verbose=true, diagnostics=false)
+function falsify(prob::FalsificationProblem, alg::AbstractFalsifier; budget=100, rng=Random.default_rng(), verbose=true, diagnostics=false, normalize=nothing)
     level = diagnostics_level(diagnostics)
     sol = init_fals_sol(prob, alg)
-    state = init_state(prob, alg, rng)
+    state = init_state(prob, alg, rng, (; budget, verbose, diagnostics=level, normalize))
     prog = Progress(budget; desc="Budget: ", enabled=verbose, dt=0.1, showspeed=true)
 
     while !is_falsified(sol) && length(sol.u) < budget
@@ -86,6 +93,7 @@ function falsify(prob::FalsificationProblem, alg::AbstractFalsifier; budget=100,
         log!(sol, d, e, r, diag, time() - t0)
         next!(prog; showvalues=[(:rep, "$(length(sol.u))/$budget"), (:ρ, e.ρ)])
     end
+    sol.snapshot = snapshot(alg, state)
 
     if verbose
         is_falsified(sol) ?

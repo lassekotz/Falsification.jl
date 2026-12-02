@@ -142,16 +142,6 @@ function piecewise_constant(t, p)
 end
 
 
-"""
-Sample at time t. Preferred method.
-"""
-function (s::PiecewiseConstant{<:AbstractVector})(t)
-    i_last = searchsortedlast(s.times, t)
-    i_last_clamped = clamp(i_last+1, 1, length(s.vals))
-        
-    s.transform.(s.vals[i_last_clamped])
-end
-
 function generate(params, times, sample_times, S)
     signals = []
     for p in params
